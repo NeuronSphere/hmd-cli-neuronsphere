@@ -16,6 +16,12 @@ NERD044 Cluster Access From The Command Line
     acting on, and a command that changes anything in the cloud never chooses
     its target silently.
 
+    Acceptance: against a non-production cluster, one command prints the cloud banner and opens a
+    read-only session that cannot change anything; with ``--break-glass`` and a reason it opens
+    one that can; afterwards no tunnel and no running bastion remain. With ``--local`` it opens a
+    session on a local environment's cluster with the local banner and needs no AWS credentials.
+    With no target, or when no bastion carries the tags, it refuses and says what it looked for.
+
 Background
 ----------
 
