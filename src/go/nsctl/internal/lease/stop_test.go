@@ -33,7 +33,7 @@ func stoppingStore(t *testing.T) (*Store, *time.Time, map[int]bool, *stops) {
 	st := &stops{}
 	s.PID = 900
 	alive[900] = true
-	s.OnStop = func(env string) error {
+	s.OnStop = func(env, _ string) error {
 		leases, _, err := s.List()
 		if err != nil {
 			t.Errorf("listing inside the stop: %v", err)

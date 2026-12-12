@@ -210,8 +210,9 @@ type Store struct {
 	// session's (NERD035 SPEC006) or an ephemeral one's (NERD043 SPEC004). It
 	// runs after the host lock is released, while a placeholder lease held by
 	// PID keeps the environment from being handed out. Nil means nothing here
-	// can stop an environment, and an ended lease simply frees it.
-	OnStop func(env string) error
+	// can stop an environment, and an ended lease simply frees it. ended
+	// names what ended -- "session" or "ephemeral lease" -- for a message.
+	OnStop func(env, ended string) error
 	// PID is this process: the holder of a stopping placeholder, so that a
 	// stop whose process died is itself reaped.
 	PID int
@@ -223,16 +224,22 @@ type Store struct {
 // stopQueue is the placeholders whose stops are due once the lock is free.
 type stopQueue struct {
 	mu      sync.Mutex
-	pending []Lease
+	pending []queuedStop
 }
 
-func (q *stopQueue) push(l Lease) {
+// queuedStop is a placeholder lease and what kind of lease its stop follows.
+type queuedStop struct {
+	Lease
+	ended string
+}
+
+func (q *stopQueue) push(l Lease, ended string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.pending = append(q.pending, l)
+	q.pending = append(q.pending, queuedStop{Lease: l, ended: ended})
 }
 
-func (q *stopQueue) drain() []Lease {
+func (q *stopQueue) drain() []queuedStop {
 	if q == nil {
 		return nil
 	}
@@ -293,7 +300,7 @@ func (s *Store) endLease(l *Lease) (*Lease, error) {
 	if err := s.write(stop); err != nil {
 		return nil, err
 	}
-	s.stops.push(*stop)
+	s.stops.push(*stop, endedWhat(l))
 	return stop, nil
 }
 
@@ -311,7 +318,7 @@ func endedWhat(l *Lease) string {
 // environment: holding it would only stop the next lease using it.
 func (s *Store) runStops() {
 	for _, stop := range s.stops.drain() {
-		_ = s.OnStop(stop.Env)
+		_ = s.OnStop(stop.Env, stop.ended)
 		_ = s.locked("stopped "+stop.Env, func() error {
 			data, err := os.ReadFile(s.leasePath(stop.Env))
 			if err != nil {

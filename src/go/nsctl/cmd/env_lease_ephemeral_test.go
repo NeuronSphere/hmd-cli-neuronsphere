@@ -281,3 +281,38 @@ func TestPurgeOffersStoppedEphemeralEnvironments(t *testing.T) {
 		t.Errorf("dry run does not offer eph-1:\n%s", out)
 	}
 }
+
+// A listing and whoami name an ephemeral lease as such, and its end is not
+// reported as a session's (found in the end-to-end run).
+//
+// Requirements: HMD_CLI_NEURONSPHERE_NERD043_SPEC004
+func TestAnEphemeralLeaseIsNamedAsOne(t *testing.T) {
+	recordStarts(t)
+	home := registryHome(t, twoEnvRegistry)
+	env := fakeEnv(map[string]string{"HMD_HOME": home})
+	l, _, err := ephemeralAcquire(t, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := run(t, env, "env", "lease", "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "eph-1        ephemeral ") {
+		t.Errorf("list does not name the scope:\n%s", out)
+	}
+	who, _, err := run(t, env, "env", "lease", "whoami", "--token", l.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(who, "scope        ephemeral") {
+		t.Errorf("whoami:\n%s", who)
+	}
+	_, stderr, err := run(t, env, "env", "lease", "release", l.Env, "--token", l.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr, "An ephemeral lease on eph-1 ended; stopping it") {
+		t.Errorf("release stderr: %q", stderr)
+	}
+}

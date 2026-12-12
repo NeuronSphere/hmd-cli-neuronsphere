@@ -466,11 +466,7 @@ func newEnvLeaseListCommand(opts *Options) *cobra.Command {
 				fmt.Fprintln(out, "No environment is leased.")
 			}
 			for _, l := range leases {
-				scope := "run"
-				if l.IsSession() {
-					scope = "session"
-				}
-				fmt.Fprintf(out, "%-12s %-7s %s (%s), held %s, expires in %s%s\n", l.Env, scope, l.Holder, l.Where(),
+				fmt.Fprintf(out, "%-12s %-9s %s (%s), held %s, expires in %s%s\n", l.Env, scopeLabel(&l), l.Holder, l.Where(),
 					now.Sub(l.Acquired).Round(time.Second), l.Expires().Sub(now).Round(time.Second), shapedBy(&l))
 			}
 			for i, w := range waiters {
@@ -478,7 +474,7 @@ func newEnvLeaseListCommand(opts *Options) *cobra.Command {
 					strings.Join(w.Candidates, "|"), now.Sub(w.Enqueued).Round(time.Second))
 			}
 			for _, e := range idle {
-				fmt.Fprintf(out, "%-12s %-7s %s\n", e.Slug, "free", describeIdle(e, now))
+				fmt.Fprintf(out, "%-12s %-9s %s\n", e.Slug, "free", describeIdle(e, now))
 			}
 			return nil
 		},
@@ -592,12 +588,16 @@ var stopEnvironment = func(ctx context.Context, opts *Options, home, slug string
 // stderr, so it never mixes into output a script reads.
 func leaseStore(cmd *cobra.Command, opts *Options, home string) *lease.Store {
 	s := lease.New(home)
-	s.OnStop = func(env string) error {
+	s.OnStop = func(env, ended string) error {
 		out := cmd.ErrOrStderr()
-		fmt.Fprintf(out, "A session on %s ended; stopping it (its state is kept for the next session).\n", env)
+		article := "A"
+		if strings.HasPrefix(ended, "e") {
+			article = "An"
+		}
+		fmt.Fprintf(out, "%s %s on %s ended; stopping it (its state is kept for the next one).\n", article, ended, env)
 		err := stopEnvironment(cmd.Context(), opts, home, env, out)
 		if err != nil {
-			fmt.Fprintf(out, "warning: stopping %s after its session ended: %v\n", env, err)
+			fmt.Fprintf(out, "warning: stopping %s after its %s ended: %v\n", env, ended, err)
 		}
 		return err
 	}
@@ -839,12 +839,8 @@ routes are served. Exits non-zero when the token holds no live lease.`,
 				enc.SetIndent("", "  ")
 				return enc.Encode(l)
 			}
-			scope := "run"
-			if l.IsSession() {
-				scope = "session"
-			}
 			fmt.Fprintf(out, "environment  %s\n", l.Env)
-			fmt.Fprintf(out, "scope        %s\n", scope)
+			fmt.Fprintf(out, "scope        %s\n", scopeLabel(l))
 			fmt.Fprintf(out, "holder       %s (%s)\n", l.Holder, l.Where())
 			if l.Template != "" {
 				fmt.Fprintf(out, "template     %s\n", l.Template)
@@ -982,4 +978,15 @@ func leasedVars(cmd *cobra.Command, opts *Options, home string) func(string) (ma
 		}
 		return cv.Vars, nil
 	}
+}
+
+// scopeLabel names a lease's scope for a listing: session, ephemeral or run.
+func scopeLabel(l *lease.Lease) string {
+	switch {
+	case l.IsSession():
+		return "session"
+	case l.IsEphemeral():
+		return "ephemeral"
+	}
+	return "run"
 }
