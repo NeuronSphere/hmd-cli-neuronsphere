@@ -7,7 +7,7 @@ NERD041 Environment Client Variables
     :id: HMD_CLI_NEURONSPHERE_NERD041
     :status: draft
     :author: operator
-    :links: HMD_CLI_NEURONSPHERE_NERD035
+    :links: HMD_CLI_NEURONSPHERE_NERD035, HMD_GOBLINS_NERD004_SPEC003
 
     ``nsctl env lease acquire --shell`` exports ``HMD_LOCAL_ENV`` and
     ``NSCTL_LEASE_TOKEN``, and its help says this points ``hmd deploy``
@@ -35,7 +35,10 @@ NERD041 Environment Client Variables
       configuration), which belong to one deploy, not to an environment.
 
 Created 2026-12-12, at the operator's request, for goblin teams that test
-their changes on leased environments (``HMD_CLI_NSX_NERD029``).
+their changes on leased environments (``HMD_CLI_NSX_NERD029``). It is
+what nsctl needs in order to be a goblins environment-lease provider:
+the provider's ``Vars`` operation is ``nsctl env vars --json``
+(``HMD_GOBLINS_NERD004_SPEC003``).
 
 Acceptance
 ----------
