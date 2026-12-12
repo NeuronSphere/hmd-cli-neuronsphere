@@ -1,10 +1,10 @@
-.. NERD041 Environment client variables: nsctl prints, for one environment, every variable a client needs to reach it
+.. NERD042 Environment client variables: nsctl prints, for one environment, every variable a client needs to reach it
 
-NERD041 Environment Client Variables
+NERD042 Environment Client Variables
 ====================================
 
 .. req:: nsctl shall print, for one named environment, every variable a client such as hmd bender needs to reach that environment, from the same code that sets them for a deploy
-    :id: HMD_CLI_NEURONSPHERE_NERD041
+    :id: HMD_CLI_NEURONSPHERE_NERD042
     :status: draft
     :author: operator
     :links: HMD_CLI_NEURONSPHERE_NERD035, HMD_GOBLINS_NERD004_SPEC003
@@ -53,9 +53,9 @@ Acceptance
 * ``go test ./...`` passes.
 
 .. spec:: The runner's environment-level variables come from one function, and nsctl env vars prints them
-    :id: HMD_CLI_NEURONSPHERE_NERD041_SPEC001
+    :id: HMD_CLI_NEURONSPHERE_NERD042_SPEC001
     :status: draft
-    :links: HMD_CLI_NEURONSPHERE_NERD041
+    :links: HMD_CLI_NEURONSPHERE_NERD042
     :author: operator
 
     The environment-level part of ``Runner.dockerArgs``'s variable map in
@@ -78,9 +78,9 @@ Acceptance
     name and the command that starts it. It is never printed empty.
 
 .. spec:: nsctl env vars reports a digest of the environment's BOM
-    :id: HMD_CLI_NEURONSPHERE_NERD041_SPEC002
+    :id: HMD_CLI_NEURONSPHERE_NERD042_SPEC002
     :status: draft
-    :links: HMD_CLI_NEURONSPHERE_NERD041
+    :links: HMD_CLI_NEURONSPHERE_NERD042
     :author: operator
 
     ``--json`` includes ``bom_digest``, the SHA-256 of the environment's
@@ -91,9 +91,9 @@ Acceptance
     says what it ran against.
 
 .. spec:: A lease's shell exports include the leased environment's variables
-    :id: HMD_CLI_NEURONSPHERE_NERD041_SPEC003
+    :id: HMD_CLI_NEURONSPHERE_NERD042_SPEC003
     :status: draft
-    :links: HMD_CLI_NEURONSPHERE_NERD041, HMD_CLI_NEURONSPHERE_NERD035
+    :links: HMD_CLI_NEURONSPHERE_NERD042, HMD_CLI_NEURONSPHERE_NERD035
     :author: operator
 
     ``nsctl env lease acquire --shell`` prints ``NSCTL_LEASE_TOKEN``
