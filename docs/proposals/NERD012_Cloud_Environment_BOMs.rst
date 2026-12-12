@@ -24,6 +24,12 @@ NERD012 Cloud Environment BOMs
     Every operation in this document is a **read** of a cloud service. Nothing
     here writes to one.
 
+    **Scope, amended 2026-12-12.** That sentence describes the commands this
+    document specifies, not ``nsctl`` as a whole. ``NERD044`` adds an optional
+    plugin that acts on a cloud account (it starts and stops a cluster access
+    bastion and opens a session) and states its own boundary; the commands here
+    stay reads.
+
     .. note::
 
         ``implemented`` as of 2026-09-15, on a live acceptance run against
