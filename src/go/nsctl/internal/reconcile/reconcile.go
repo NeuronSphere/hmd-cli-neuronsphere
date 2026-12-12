@@ -355,3 +355,33 @@ func Compute(desired []bom.Entry, status map[string]string,
 func Degraded(desired []bom.Entry) *Plan {
 	return &Plan{Desired: desired, Degraded: true}
 }
+
+// BOMDigest names what was last applied to an environment: a SHA-256 over
+// each recorded instance's name, entry hash and working-tree digest, in name
+// order, so the same applied BOM gives the same digest on any host and in any
+// recording order (HMD_CLI_NEURONSPHERE_NERD042_SPEC002). It is "" when
+// nothing has been applied.
+func BOMDigest(stateDir string) string {
+	hashes := LoadSnapshot(stateDir)
+	if len(hashes) == 0 {
+		return ""
+	}
+	trees := LoadSnapshotTrees(stateDir)
+	names := make([]string, 0, len(hashes))
+	for n := range hashes {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	type item struct {
+		Instance string `json:"instance"`
+		Hash     string `json:"hash"`
+		Tree     string `json:"tree,omitempty"`
+	}
+	items := make([]item, 0, len(names))
+	for _, n := range names {
+		items = append(items, item{Instance: n, Hash: hashes[n], Tree: trees[n]})
+	}
+	data, _ := json.Marshal(items)
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}

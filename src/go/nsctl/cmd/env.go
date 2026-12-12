@@ -98,6 +98,7 @@ func newEnvCommand(opts *Options) *cobra.Command {
 		newEnvDeleteCommand(opts),
 		newEnvPurgeCommand(opts),
 		newEnvLeaseCommand(opts),
+		newEnvVarsCommand(opts),
 	)
 	return env
 }

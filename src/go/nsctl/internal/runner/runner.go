@@ -316,6 +316,38 @@ func (r *Runner) RunNode(ctx context.Context, node msdeploy.DeploymentNode) Resu
 	return Result{Node: node, Stdout: stdout, Stderr: stderr}
 }
 
+// EnvironmentVars are the variables every deploy into this environment is
+// given that belong to the environment rather than to one node or to the
+// deploy container: its account, deployment id, region and customer code,
+// and its services and cluster as seen from its Docker network
+// (HMD_CLI_NEURONSPHERE_NERD042_SPEC001). `nsctl env vars` prints exactly
+// these, so a client such as hmd bender reaches the environment a deploy
+// reached, from the one place they are decided.
+func (c Config) EnvironmentVars() map[string]string {
+	return map[string]string{
+		"AWS_ENDPOINT_URL": c.FlociEndpoint,
+		// The account selector -- see Config.AccountID.
+		"AWS_ACCESS_KEY_ID":          c.AccountID,
+		"AWS_SECRET_ACCESS_KEY":      "dummykey",
+		"AWS_DEFAULT_REGION":         orDefault(c.Extra["AWS_REGION"], "us-west-2"),
+		"HMD_ENVIRONMENT":            "local",
+		"HMD_DEPLOYMENT_SERVICE_URL": c.DeploymentServiceURL,
+		"NS_LOCAL_PROXY":             c.LocalProxy,
+		"HMD_LOCAL_K3S_CLUSTER_NAME": c.K3sCluster,
+		"HMD_LOCAL_K3S_CONTAINER":    c.K3sContainer,
+		// The control plane's Artifact Librarian, as a Lambda or a pod on the
+		// network reaches it. A service whose cloud stack pulls artifacts
+		// (transform configs, content-item types) otherwise falls back to the
+		// library's cloud default URL and fails on the first pull.
+		"HMD_ARTIFACT_LIBRARIAN_URL":     LocalArtifactLibrarianURL,
+		"HMD_ARTIFACT_LIBRARIAN_API_KEY": LocalArtifactLibrarianAPIKey,
+		"HMD_CUSTOMER_CODE":              orDefault(c.CustomerCode, "none"),
+		"HMD_DID":                        c.DeploymentID,
+		"HMD_REGION":                     orDefault(c.Region, "reg1"),
+		"HMD_HOSTNAME":                   "localhost",
+	}
+}
+
 // dockerArgs builds the projectbuilder invocation.
 func (r *Runner) dockerArgs(node msdeploy.DeploymentNode, workspace, scriptPath string, override bool) []string {
 	// A seeded node carries its resolved configuration only inside the
@@ -339,45 +371,24 @@ func (r *Runner) dockerArgs(node msdeploy.DeploymentNode, workspace, scriptPath 
 		config = []byte("{}")
 	}
 
-	env := map[string]string{
-		"AWS_ENDPOINT_URL": r.Config.FlociEndpoint,
-		// The account selector -- see Config.AccountID.
-		"AWS_ACCESS_KEY_ID":     r.Config.AccountID,
-		"AWS_SECRET_ACCESS_KEY": "dummykey",
-		"AWS_DEFAULT_REGION":    orDefault(r.Config.Extra["AWS_REGION"], "us-west-2"),
-		"HMD_ENVIRONMENT":       "local",
-		// hmd-cli-* asserts HMD_HOME is set; the deploy only needs scratch space
-		// there.
-		"HMD_HOME": "/root/hmd",
-		// `hmd cdktf deploy` unconditionally resolves registry credentials.
-		// Locally these feed a no-op overlay, so dummy values satisfy the
-		// pre-flight without configuring a real registry.
-		"DOCKER_USERNAME":            "local",
-		"DOCKER_PASSWORD":            "local",
-		"HMD_DEPLOYMENT_SERVICE_URL": r.Config.DeploymentServiceURL,
-		"NS_LOCAL_PROXY":             r.Config.LocalProxy,
-		"HMD_LOCAL_K3S_CLUSTER_NAME": r.Config.K3sCluster,
-		"HMD_LOCAL_K3S_CONTAINER":    r.Config.K3sContainer,
-		// The control plane's Artifact Librarian, as a Lambda or a pod on the
-		// network reaches it. A service whose cloud stack pulls artifacts
-		// (transform configs, content-item types) otherwise falls back to the
-		// library's cloud default URL and fails on the first pull.
-		"HMD_ARTIFACT_LIBRARIAN_URL":     LocalArtifactLibrarianURL,
-		"HMD_ARTIFACT_LIBRARIAN_API_KEY": LocalArtifactLibrarianAPIKey,
-		"HMD_CUSTOMER_CODE":              orDefault(r.Config.CustomerCode, "none"),
-		"HMD_DID":                        r.Config.DeploymentID,
-		"HMD_REGION":                     orDefault(r.Config.Region, "reg1"),
-		"HMD_HOSTNAME":                   "localhost",
-		// The node's own identity and resolved configuration. `hmd deploy` gets
-		// these on its command line, but a deploy_local.sh override replaces
-		// that command entirely -- without them it cannot derive the resource
-		// identifier make_standard_name produces, nor read the values the CLI
-		// resolved for it.
-		"HMD_INSTANCE_NAME":   node.InstanceName,
-		"HMD_REPO_NAME":       node.RepoClassName,
-		"HMD_REPO_VERSION":    node.Version,
-		"HMD_INSTANCE_CONFIG": string(config),
-	}
+	env := r.Config.EnvironmentVars()
+	// hmd-cli-* asserts HMD_HOME is set; the deploy only needs scratch space
+	// there.
+	env["HMD_HOME"] = "/root/hmd"
+	// `hmd cdktf deploy` unconditionally resolves registry credentials.
+	// Locally these feed a no-op overlay, so dummy values satisfy the
+	// pre-flight without configuring a real registry.
+	env["DOCKER_USERNAME"] = "local"
+	env["DOCKER_PASSWORD"] = "local"
+	// The node's own identity and resolved configuration. `hmd deploy` gets
+	// these on its command line, but a deploy_local.sh override replaces
+	// that command entirely -- without them it cannot derive the resource
+	// identifier make_standard_name produces, nor read the values the CLI
+	// resolved for it.
+	env["HMD_INSTANCE_NAME"] = node.InstanceName
+	env["HMD_REPO_NAME"] = node.RepoClassName
+	env["HMD_REPO_VERSION"] = node.Version
+	env["HMD_INSTANCE_CONFIG"] = string(config)
 	for k, v := range r.Config.Extra {
 		if v != "" {
 			env[k] = v

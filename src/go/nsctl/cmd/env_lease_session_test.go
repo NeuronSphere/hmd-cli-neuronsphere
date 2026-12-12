@@ -67,7 +67,7 @@ func TestSessionShellPrintsTheExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "export HMD_LOCAL_ENV=dev\n") ||
+	if !strings.Contains(out, "export HMD_LOCAL_ENV='dev'\n") ||
 		!strings.Contains(out, "export NSCTL_LEASE_TOKEN=") {
 		t.Errorf("--shell output = %q", out)
 	}

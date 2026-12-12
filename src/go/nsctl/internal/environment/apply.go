@@ -306,7 +306,11 @@ func Apply(ctx context.Context, opts *Options, name string) error {
 	// container cannot reach, which a CDKTF kubernetes provider (transform's
 	// Argo ServiceAccount, its PriorityClasses) reports as "connection
 	// refused" on every resource.
-	k3sContainer := clusterFor(steps, floci.K3sContainerName(env.K3sCluster, env.AccountID, d.ContainerNames(ctx)))
+	cfg, err := deployConfigFor(ctx, opts, reg, env)
+	if err != nil {
+		return err
+	}
+	k3sContainer := cfg.K3sContainer
 	kubeconfig := clusterFor(steps, env.Kubeconfig)
 	if kubeconfig != "" && k3sContainer != "" {
 		kube := &k3s.Kube{
@@ -320,32 +324,14 @@ func Apply(ctx context.Context, opts *Options, name string) error {
 		}
 	}
 
+	cfg.Image = projectBuilderRef(opts)
+	cfg.Kubeconfig = kubeconfig
+	cfg.RepoPaths = repoPaths
 	run := &runner.Runner{
 		Docker: d,
 		Client: client,
-		Config: runner.Config{
-			Network:              reg.ControlPlane.Network,
-			Image:                projectBuilderRef(opts),
-			FlociEndpoint:        floci.InternalEndpoint,
-			AccountID:            env.AccountID,
-			DeploymentServiceURL: "http://hmd_proxy/hmd_ms_deployment",
-			LocalProxy:           "http://hmd_proxy/" + env.Slug,
-			K3sCluster:           clusterFor(steps, env.K3sCluster),
-			K3sContainer:         k3sContainer,
-			Kubeconfig:           kubeconfig,
-			Environment:          env.Slug,
-			RepoHome:             opts.lookup("HMD_REPO_HOME"),
-			Home:                 opts.Home,
-			Lookup:               opts.Lookup,
-			RepoPaths:            repoPaths,
-			DeploymentID:         env.DeploymentID,
-			Region:               names.Region,
-			CustomerCode:         names.CustomerCode,
-			Extra: map[string]string{
-				"AWS_REGION": opts.lookup("AWS_REGION"),
-			},
-		},
-		Out: opts.Out, Err: opts.Err,
+		Config: cfg,
+		Out:    opts.Out, Err: opts.Err,
 		Parallelism: RunnerParallelism(opts.lookup),
 		LogDir:      filepath.Join(env.StatePath(), "logs"),
 		OutputDir:   ResourceOutputDir(env),

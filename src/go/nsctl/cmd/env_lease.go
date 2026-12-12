@@ -83,8 +83,10 @@ run; the output says so ("created"), and it must be started before deploying.
 With --session the lease is held for a working session rather than one run
 (NERD035 SPEC002): its TTL is [pool] session_ttl (default 8h), and --pid
 defaults to the session's process -- the nearest ancestor named claude, else
-the caller's parent. --shell prints the two exports that point every later
-nsctl, hmd deploy --local and hmd bender in the shell at the leased environment.
+the caller's parent. --shell prints NSCTL_LEASE_TOKEN and what env vars prints
+for the leased environment (NERD042): every later nsctl in the shell acts on
+it, and hmd bender, which reads HMD_DID, HMD_ACCOUNT and the network, tests it.
+Service addresses are as seen from the environment's Docker network.
 
 With --template and --repo a session acquire shapes and brings up its
 environment (NERD035 SPEC004, SPEC005): it composes the template and the
@@ -166,7 +168,7 @@ Prints the lease, including the token that renew, release and leased commands
 					}
 					held.Nested = true
 					fmt.Fprintf(cmd.ErrOrStderr(), "note: this session already holds %s\n", held.Env)
-					return renderLease(cmd.OutOrStdout(), held, asJSON, shell, false)
+					return renderLease(cmd.OutOrStdout(), held, asJSON, shell, false, leasedVars(cmd, opts, home))
 				}
 			}
 			// Composed before any lease is taken: a composition that cannot be
@@ -188,7 +190,7 @@ Prints the lease, including the token that renew, release and leased commands
 			}
 			store := leaseStore(cmd, opts, home)
 			render := func(l *lease.Lease) error {
-				if err := renderLease(cmd.OutOrStdout(), l, asJSON, shell, composed != nil && !noStart); err != nil {
+				if err := renderLease(cmd.OutOrStdout(), l, asJSON, shell, composed != nil && !noStart, leasedVars(cmd, opts, home)); err != nil {
 					return err
 				}
 				if composed == nil {
@@ -296,7 +298,7 @@ Prints the lease, including the token that renew, release and leased commands
 	cmd.Flags().IntVar(&pid, "pid", 0, "the process whose exit ends the lease (default: the caller's parent; with --session, the session's process); 0 relies on --ttl alone")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the lease as JSON")
 	cmd.Flags().BoolVar(&session, "session", false, "hold the environment for a working session, not one run")
-	cmd.Flags().BoolVar(&shell, "shell", false, "print export lines for HMD_LOCAL_ENV and NSCTL_LEASE_TOKEN, for eval")
+	cmd.Flags().BoolVar(&shell, "shell", false, "print export lines for NSCTL_LEASE_TOKEN and the leased environment's variables (env vars), for eval")
 	shape.bind(cmd)
 	cmd.Flags().BoolVar(&keepRunning, "keep-running", false, "with --session, do not stop the environment when the session ends")
 	cmd.Flags().BoolVar(&noStart, "no-start", false, "with --template/--repo, write the session's manifest but do not start the environment")
@@ -919,11 +921,17 @@ func leaseError(err error) error {
 	return nserr.Wrap(nserr.Fail, err)
 }
 
-func renderLease(out io.Writer, l *lease.Lease, asJSON, shell, startsHere bool) error {
+func renderLease(out io.Writer, l *lease.Lease, asJSON, shell, startsHere bool, vars func(env string) (map[string]string, error)) error {
 	if shell {
-		// Nothing but the exports: this is read by eval.
-		fmt.Fprintf(out, "export HMD_LOCAL_ENV=%s\nexport NSCTL_LEASE_TOKEN=%s\n", l.Env, l.Token)
-		return nil
+		// Nothing but the exports: this is read by eval. The token, then the
+		// leased environment's variables (NERD042 SPEC003), so a client that
+		// reads its own variables -- hmd bender -- reaches this environment.
+		env, err := vars(l.Env)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "export NSCTL_LEASE_TOKEN=%s\n", shellQuote(l.Token))
+		return printExports(out, env)
 	}
 	if asJSON {
 		enc := json.NewEncoder(out)
@@ -947,4 +955,16 @@ func nonNil[T any](s []T) []T {
 		return []T{}
 	}
 	return s
+}
+
+// leasedVars is what a lease's --shell exports beside its token: env vars for
+// the leased environment.
+func leasedVars(cmd *cobra.Command, opts *Options, home string) func(string) (map[string]string, error) {
+	return func(env string) (map[string]string, error) {
+		cv, err := clientVars(cmd, opts, home, env)
+		if err != nil {
+			return nil, err
+		}
+		return cv.Vars, nil
+	}
 }
