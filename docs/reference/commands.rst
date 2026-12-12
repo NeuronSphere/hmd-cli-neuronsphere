@@ -1817,8 +1817,10 @@ run; the output says so ("created"), and it must be started before deploying.
 With --session the lease is held for a working session rather than one run
 (NERD035 SPEC002): its TTL is [pool] session_ttl (default 8h), and --pid
 defaults to the session's process -- the nearest ancestor named claude, else
-the caller's parent. --shell prints the two exports that point every later
-nsctl, hmd deploy --local and hmd bender in the shell at the leased environment.
+the caller's parent. --shell prints NSCTL_LEASE_TOKEN and what env vars prints
+for the leased environment (NERD042): every later nsctl in the shell acts on
+it, and hmd bender, which reads HMD_DID, HMD_ACCOUNT and the network, tests it.
+Service addresses are as seen from the environment's Docker network.
 
 With --template and --repo a session acquire shapes and brings up its
 environment (NERD035 SPEC004, SPEC005): it composes the template and the
@@ -1829,6 +1831,13 @@ avoiding one holding another session's working trees. After printing the lease
 it fetches what the composition needs (unless --no-pull), writes it as the
 environment's manifest and runs env start (unless --no-start), with progress on
 stderr. If that fails the lease is kept: fix it and run env start.
+
+With --ephemeral it is answered with an ephemeral environment (NERD043): one
+nsctl provisions -- eph-1, eph-2, ... up to [ephemeral] size, reusing a stopped
+one of the same --template first -- and starts before printing the lease, within
+[host] max_running counted over every environment. A person's environments
+are never handed out. The lease's end, by release, its holder's death or its
+TTL, stops the environment warm. One that will not start is given back.
 
 Inside a session (NSCTL_LEASE_TOKEN names a live session lease), an acquire --
 bare, naming the session's environment, or with --pool -- is answered with the
@@ -1849,7 +1858,8 @@ Examples
 
 .. code-block:: shell
 
-   eval "$(nsctl env lease acquire --session --pool --wait --shell \
+   eval "$(nsctl env lease acquire --ephemeral --wait --shell)"
+     eval "$(nsctl env lease acquire --session --pool --wait --shell \
          --template telemetry --repo ~/src/hmd-inf-clickhouse)"
      eval "$(nsctl env lease acquire --session --pool --wait --shell)"
      nsctl env lease acquire --pool --wait --holder my-session --json
@@ -1860,6 +1870,7 @@ Local flags
 ~~~~~~~~~~~
 
 * ``--all-profiles`` — with --repo, activate every profile each lock mentions
+* ``--ephemeral`` — lease an ephemeral environment nsctl provisions and starts within [host] max_running, stopped warm when the lease ends
 * ``--for`` — an environment manifest of what the run will deploy, to pick the closest pool environment
 * ``--holder`` — who is asking, shown to anyone refused (default: user and parent pid)
 * ``--json`` — print the lease as JSON
@@ -1874,7 +1885,7 @@ Local flags
 * ``--repo`` — A repository being edited, deployed from its working tree with what its lock pins. Repeatable (default: ``[]``)
 * ``--run-id`` — an id for this run, recorded in the lease
 * ``--session`` — hold the environment for a working session, not one run
-* ``--shell`` — print export lines for HMD_LOCAL_ENV and NSCTL_LEASE_TOKEN, for eval
+* ``--shell`` — print export lines for NSCTL_LEASE_TOKEN and the leased environment's variables (env vars), for eval
 * ``--steal`` — take the environment even if someone else holds it
 * ``--template`` — Start from this template (see `nsctl template list`)
 * ``--ttl`` — how long the lease lives without a renew (with --session: [pool] session_ttl) (default: ``10m0s``)
@@ -2235,6 +2246,50 @@ Local flags
 
 * ``--ignore-lease`` — Proceed even though someone else holds the environment's lease
 * ``--lease-token`` — The token of the lease held on the environment (default: NSCTL_LEASE_TOKEN)
+
+Inherited flags
+~~~~~~~~~~~~~~~
+
+* ``--home`` — Path to HMD_HOME (overrides $HMD_HOME)
+
+nsctl env vars
+--------------
+
+Prints, for the named environment (default: the one HMD_LOCAL_ENV or the
+registry names), the variables every deploy into it is given -- its account,
+deployment id, region, customer code, and its services and cluster as seen
+from its Docker network -- plus HMD_LOCAL_ENV, HMD_ACCOUNT and
+HMD_LOCAL_DOCKER_NETWORK (NERD042).
+
+They come from the same code that sets them for a deploy, so a client that
+reads its usual variables, such as hmd bender, reaches this environment and
+no other. Every value comes from the registry, so a stopped environment
+answers too.
+
+--json adds bom_digest, a digest of what was last applied there, which a test
+result can record as what it ran against. --shell prints quoted export lines
+for eval.
+
+Usage
+~~~~~
+
+.. code-block:: text
+
+   nsctl env vars [name] [flags]
+
+Examples
+~~~~~~~~
+
+.. code-block:: shell
+
+   eval "$(nsctl env vars cc-1 --shell)"; hmd bender
+     nsctl env vars --json
+
+Local flags
+~~~~~~~~~~~
+
+* ``--json`` — print the environment, its variables and its bom_digest as JSON
+* ``--shell`` — print export lines, for eval
 
 Inherited flags
 ~~~~~~~~~~~~~~~

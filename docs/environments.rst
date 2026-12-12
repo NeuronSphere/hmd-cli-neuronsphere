@@ -629,10 +629,11 @@ of for one run:
 
    eval "$(nsctl env lease acquire --session --pool --wait --shell)"
 
-- ``--shell`` prints ``export HMD_LOCAL_ENV=<env>`` and
-  ``export NSCTL_LEASE_TOKEN=<token>`` and nothing else, so every later
-  ``nsctl``, ``hmd deploy --local`` and ``hmd bender`` in the shell targets the
-  leased environment and gets past its lease without flags.
+- ``--shell`` prints ``export NSCTL_LEASE_TOKEN=<token>`` followed by what
+  ``nsctl env vars`` prints for the leased environment, and nothing else (see
+  `Client variables`_). Every later ``nsctl`` in the shell then targets the
+  leased environment and gets past its lease without flags, and ``hmd bender``,
+  which reads ``HMD_DID``, ``HMD_ACCOUNT`` and the network, tests it.
 - Its TTL is ``[pool] session_ttl`` (default ``8h``), renewed with
   ``nsctl env lease heartbeat``, which needs only the token.
 - ``--pid`` defaults to the session's process: the nearest ancestor named
@@ -686,6 +687,75 @@ the environments using the budget. Nothing is stopped to make room.
 with ``--keep-running`` counts. Taking an environment that is already running,
 and an acquire that starts nothing (``--no-start``, a run lease), are never
 refused by the budget.
+
+Ephemeral environments
+~~~~~~~~~~~~~~~~~~~~~~
+
+An **ephemeral environment** is one nsctl provisions for a lease that asks for
+one, such as a goblin team's deploy and Robot run, and stops when the lease
+ends (NERD043). It is never one a person keeps:
+
+.. code-block:: bash
+
+   eval "$(nsctl env lease acquire --ephemeral --wait --shell)"
+   eval "$(nsctl env lease acquire --ephemeral --wait --shell --template base --repo .)"
+
+.. code-block:: toml
+
+   [ephemeral]
+   prefix = "eph-"   # default; names eph-1, eph-2, ...
+   size   = 2        # default; how many may be registered
+
+   [host]
+   max_running = 3   # default 0, no cap; environments of any class
+
+- Environments are of two classes, and ``env list`` shows which. **Ephemeral**
+  ones are named with the ``[ephemeral]`` prefix and a number. **Long-running**
+  ones are every other: ``local``, named environments, pool members and
+  ``cc-N``. An ephemeral acquire is answered only with an ephemeral environment.
+  A pool or named acquire is never answered with one, and ``env add`` refuses a
+  name with the prefix. A pool member may not have the prefix either.
+- An ephemeral acquire reuses a free, stopped one of the same template (fewest
+  redeploys first). Failing that, it registers a new one while fewer than
+  ``size`` exist, and failing that it reshapes one of another template. With
+  none free, it queues with ``--wait`` and otherwise exits 3.
+- **nsctl starts it before handing it over**, with progress on stderr, and the
+  lease reports ``"scope": "ephemeral"`` and ``"started": true``. With
+  ``--template``/``--repo`` it is shaped as a session's is. An environment that
+  will not start is not handed over: its lease is given back and the acquire
+  fails.
+- **``[host] max_running`` caps how many environments run at once on this
+  ``HMD_HOME``, counting every class.** Only an ephemeral start is held back by
+  it. A person's ``env start``, a session acquire, and a named or pool lease are
+  never refused. When one takes the host past the cap, nsctl prints a warning
+  naming what runs. Nothing is ever stopped to make room. ``[pool] max_running``
+  keeps its meaning for session acquires.
+- **An ephemeral lease's end stops its environment, warm.** That covers a plain
+  ``release`` by its token, the death of its holder, and a TTL that lapsed
+  without a ``renew``. Its state is kept for the next lease of the same shape.
+  Nothing purges it automatically: ``env purge`` lists stopped ephemeral
+  environments among its candidates.
+
+Client variables
+~~~~~~~~~~~~~~~~
+
+``nsctl env vars [<env>]`` prints the variables a client needs to reach an
+environment (NERD042). These are the values every deploy into it is given: its
+account, deployment id, region, customer code, and its services and cluster as
+seen from its Docker network. To them it adds ``HMD_LOCAL_ENV``, ``HMD_ACCOUNT``
+and ``HMD_LOCAL_DOCKER_NETWORK``. They come from the same function the deploy
+runner uses, so a client that reads its usual variables reaches that
+environment and no other:
+
+.. code-block:: bash
+
+   eval "$(nsctl env vars eph-1 --shell)"; hmd bender
+   nsctl env vars --json   # adds bom_digest: what was last applied there
+
+Every value comes from the registry, so a stopped environment answers too.
+``bom_digest`` is a SHA-256 over each applied instance's entry hash and
+working-tree digest, and is absent before anything is applied. A test result
+that records it says what it ran against.
 
 Cleaning up the pool
 ~~~~~~~~~~~~~~~~~~~~
@@ -850,7 +920,7 @@ and then never built. An ``HMD_HOME`` whose environment database predates 0.3.12
 therefore meets exactly the refusal this section describes on its next start.
 
 Upgrading past the single-Floci collapse (breaking)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Environments used to run their **own** Floci container, with their own state
 under ``$HMD_HOME/.cache/environments/<slug>/floci/data``. They are now accounts

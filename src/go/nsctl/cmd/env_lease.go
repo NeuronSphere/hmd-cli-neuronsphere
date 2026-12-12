@@ -63,7 +63,7 @@ the process it watches (--pid) exits.`,
 }
 
 func newEnvLeaseAcquireCommand(opts *Options) *cobra.Command {
-	var fromPool, wait, steal, asJSON, session, shell, noStart, noPull, keepRunning bool
+	var fromPool, wait, steal, asJSON, session, shell, noStart, noPull, keepRunning, ephemeral bool
 	var holder, forPath, runID string
 	var planner fromRepo
 	shape := sessionShape{shared: &planner}
@@ -98,13 +98,21 @@ it fetches what the composition needs (unless --no-pull), writes it as the
 environment's manifest and runs env start (unless --no-start), with progress on
 stderr. If that fails the lease is kept: fix it and run env start.
 
+With --ephemeral it is answered with an ephemeral environment (NERD043): one
+nsctl provisions -- eph-1, eph-2, ... up to [ephemeral] size, reusing a stopped
+one of the same --template first -- and starts before printing the lease, within
+[host] max_running counted over every environment. A person's environments
+are never handed out. The lease's end, by release, its holder's death or its
+TTL, stops the environment warm. One that will not start is given back.
+
 Inside a session (NSCTL_LEASE_TOKEN names a live session lease), an acquire --
 bare, naming the session's environment, or with --pool -- is answered with the
 session's own lease, marked nested, instead of contending for it.
 
 Prints the lease, including the token that renew, release and leased commands
 (NSCTL_LEASE_TOKEN) present.`,
-		Example: `  eval "$(nsctl env lease acquire --session --pool --wait --shell \
+		Example: `  eval "$(nsctl env lease acquire --ephemeral --wait --shell)"
+  eval "$(nsctl env lease acquire --session --pool --wait --shell \
       --template telemetry --repo ~/src/hmd-inf-clickhouse)"
   eval "$(nsctl env lease acquire --session --pool --wait --shell)"
   nsctl env lease acquire --pool --wait --holder my-session --json
@@ -117,6 +125,10 @@ Prints the lease, including the token that renew, release and leased commands
 			if fromPool && len(args) == 1 {
 				return nserr.New(nserr.Usage, "name an environment or pass --pool, not both")
 			}
+			if ephemeral && (len(args) == 1 || fromPool || session || steal || keepRunning || forPath != "" || noStart) {
+				return nserr.New(nserr.Usage,
+					"--ephemeral is answered with an environment nsctl provisions and starts; it takes no name, --pool, --session, --steal, --keep-running, --for or --no-start")
+			}
 			if steal && fromPool {
 				return nserr.New(nserr.Usage, "--steal takes a named environment, not --pool")
 			}
@@ -126,8 +138,8 @@ Prints the lease, including the token that renew, release and leased commands
 			if keepRunning && !session {
 				return nserr.New(nserr.Usage, "--keep-running is about a session's end; pass --session")
 			}
-			if shape.requested() && !session {
-				return nserr.New(nserr.Usage, "--template and --repo shape a session's environment; pass --session")
+			if shape.requested() && !session && !ephemeral {
+				return nserr.New(nserr.Usage, "--template and --repo shape a session's or an ephemeral environment; pass --session or --ephemeral")
 			}
 			home, err := opts.RequireHome()
 			if err != nil {
@@ -174,8 +186,12 @@ Prints the lease, including the token that renew, release and leased commands
 			// Composed before any lease is taken: a composition that cannot be
 			// built must cost no lease and start nothing.
 			var composed *composition
-			if session && shape.requested() {
-				composed, err = composeSession(opts, home, "session", &shape)
+			if (session || ephemeral) && shape.requested() {
+				label := "session"
+				if ephemeral {
+					label = "ephemeral"
+				}
+				composed, err = composeSession(opts, home, label, &shape)
 				if err != nil {
 					return err
 				}
@@ -189,6 +205,10 @@ Prints the lease, including the token that renew, release and leased commands
 				}
 			}
 			store := leaseStore(cmd, opts, home)
+			if ephemeral {
+				r.Scope = lease.ScopeEphemeral
+				return acquireEphemeral(cmd, opts, home, store, r, composed, wait, noPull, asJSON, shell)
+			}
 			render := func(l *lease.Lease) error {
 				if err := renderLease(cmd.OutOrStdout(), l, asJSON, shell, composed != nil && !noStart, leasedVars(cmd, opts, home)); err != nil {
 					return err
@@ -196,7 +216,10 @@ Prints the lease, including the token that renew, release and leased commands
 				if composed == nil {
 					return nil
 				}
-				return bringUp(cmd, opts, home, l.Env, composed, noPull, noStart)
+				if err := bringUp(cmd, opts, home, l.Env, composed, noPull, noStart); err != nil {
+					return retryable(l.Env, err)
+				}
+				return nil
 			}
 
 			// A run inside a session is answered with the session: contending
@@ -289,6 +312,7 @@ Prints the lease, including the token that renew, release and leased commands
 		},
 	}
 	cmd.Flags().BoolVar(&fromPool, "pool", false, "lease the closest free environment from the pool")
+	cmd.Flags().BoolVar(&ephemeral, "ephemeral", false, "lease an ephemeral environment nsctl provisions and starts within [host] max_running, stopped warm when the lease ends")
 	cmd.Flags().BoolVar(&wait, "wait", false, "queue until an environment is free instead of failing")
 	cmd.Flags().BoolVar(&steal, "steal", false, "take the environment even if someone else holds it")
 	cmd.Flags().StringVar(&holder, "holder", "", "who is asking, shown to anyone refused (default: user and parent pid)")
@@ -475,13 +499,7 @@ func envPool(home string, opts *Options, forPath string) (*lease.Pool, error) {
 		Members:    conf.Members,
 		Size:       conf.Size,
 		Registered: registeredNames(home, opts),
-		Create: func(name string) error {
-			_, err := registry.Update(home, opts.Lookup, "env lease: add "+name, func(r *registry.Registry) error {
-				_, err := r.NewEnvironment(home, name, opts.Lookup)
-				return err
-			})
-			return err
-		},
+		Create:     registerEnvironment(home, opts),
 	}
 	if forPath != "" {
 		want, err := manifest.LoadFile(forPath, opts.Lookup)
@@ -574,7 +592,7 @@ var stopEnvironment = func(ctx context.Context, opts *Options, home, slug string
 // stderr, so it never mixes into output a script reads.
 func leaseStore(cmd *cobra.Command, opts *Options, home string) *lease.Store {
 	s := lease.New(home)
-	s.OnSessionEnd = func(env string) error {
+	s.OnStop = func(env string) error {
 		out := cmd.ErrOrStderr()
 		fmt.Fprintf(out, "A session on %s ended; stopping it (its state is kept for the next session).\n", env)
 		err := stopEnvironment(cmd.Context(), opts, home, env, out)
@@ -589,10 +607,10 @@ func leaseStore(cmd *cobra.Command, opts *Options, home string) *lease.Store {
 // startEnvironment is what `env start` runs, replaceable in tests.
 var startEnvironment = startWithControlPlane
 
-// bringUp is a session acquire's second half (NERD035 SPEC005): fetch what the
-// composition needs, write it as slug's manifest, and start the environment.
-// The lease is already printed and stays held whatever happens here, so a
-// failure says how to retry rather than giving the environment up.
+// bringUp is the second half of a shaped acquire (NERD035 SPEC005): fetch what
+// the composition needs, write it as slug's manifest, and start the
+// environment. What a failure means is the caller's: a session keeps its lease
+// and says how to retry (retryable); an ephemeral acquire gives it back.
 func bringUp(cmd *cobra.Command, opts *Options, home, slug string, c *composition, noPull, noStart bool) error {
 	// stdout carries the lease alone -- with --shell, eval runs it -- so
 	// everything from here, the planner's and the puller's output included,
@@ -622,12 +640,12 @@ func bringUp(cmd *cobra.Command, opts *Options, home, slug string, c *compositio
 		} else {
 			var libs librarians
 			if err := pullMissing(cmd, opts, &libs, home, missing); err != nil {
-				return retryable(slug, err)
+				return err
 			}
 		}
 	}
 	if err := m.Save(path); err != nil {
-		return retryable(slug, nserr.Wrap(nserr.Fail, err))
+		return nserr.Wrap(nserr.Fail, err)
 	}
 	for _, note := range c.Notes {
 		fmt.Fprintf(out, "note: %s\n", note)
@@ -637,10 +655,7 @@ func bringUp(cmd *cobra.Command, opts *Options, home, slug string, c *compositio
 		fmt.Fprintf(out, "Start it with `nsctl env start %s`.\n", slug)
 		return nil
 	}
-	if err := startEnvironment(cmd.Context(), opts, home, slug, startOptions{Out: out, Err: out}); err != nil {
-		return retryable(slug, err)
-	}
-	return nil
+	return startEnvironment(cmd.Context(), opts, home, slug, startOptions{Out: out, Err: out})
 }
 
 // retryable is a bring-up failure that keeps the error's exit code and says

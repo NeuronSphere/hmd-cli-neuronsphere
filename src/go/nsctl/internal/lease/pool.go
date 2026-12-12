@@ -19,8 +19,12 @@ const CreatedPrefix = "cc-"
 type Pool struct {
 	// Members are the configured environments, e.g. [local].
 	Members []string
-	// Size caps the pool; the gap above len(Members) is filled with cc-N.
+	// Size caps the pool; the gap above len(Members) is filled with
+	// <Prefix>N.
 	Size int
+	// Prefix names the environments the pool creates; empty is
+	// CreatedPrefix. Ephemeral leasing has its own (NERD043 SPEC001).
+	Prefix string
 	// Registered lists the registered environment slugs.
 	Registered func() ([]string, error)
 	// Create registers a new environment under name.
@@ -48,8 +52,12 @@ type Pool struct {
 // preference order for creation.
 func (p *Pool) Candidates() []string {
 	out := append([]string(nil), p.Members...)
+	prefix := p.Prefix
+	if prefix == "" {
+		prefix = CreatedPrefix
+	}
 	for i := 1; len(out) < p.Size; i++ {
-		name := fmt.Sprintf("%s%d", CreatedPrefix, i)
+		name := fmt.Sprintf("%s%d", prefix, i)
 		if !slices.Contains(out, name) {
 			out = append(out, name)
 		}
@@ -189,7 +197,7 @@ func (s *Store) pick(p *Pool, candidates []string, blocked map[string]bool, r Re
 			return nil, nil, err
 		}
 		current[c] = cur
-		if up[c] || (cur != nil && cur.IsSession()) {
+		if up[c] || (cur != nil && (cur.IsSession() || cur.IsEphemeral())) {
 			running[c] = true
 		}
 	}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-12
+
+- feat: **`nsctl env vars [<env>]` prints what a client needs to reach an environment** (NERD042). It prints the variables every deploy into it is given, from the one function the deploy runner now uses (`runner.Config.EnvironmentVars`, built by `deployConfigFor`, which `env apply` shares), plus `HMD_LOCAL_ENV`, `HMD_ACCOUNT` and `HMD_LOCAL_DOCKER_NETWORK`. `--json` adds `bom_digest`, a digest of the applied snapshot. `env lease acquire --shell` exports the token and these variables, so `hmd bender` reaches the leased environment, not `local`
+- feat: **ephemeral environments** (NERD043). `env lease acquire --ephemeral [--template] [--repo]` provisions or reuses an `eph-N` (`[ephemeral] prefix`, `size`), starts it before handing it over, and gives the lease back if it will not start. Release, the holder's death or the TTL lapsing stops it warm (lease scope `ephemeral`; the store's `OnSessionEnd` is now `OnStop`). `[host] max_running` counts every environment but holds back only ephemeral starts; `env start` warns and never refuses. `env list` shows each environment's class, `env add` refuses the ephemeral prefix, and `env purge` offers stopped ephemeral environments
+- fix: `env start` runs through `startEnvironment`, the hook its own comment said it used
+- fix: the bundled session-environment skill no longer tells agents that `hmd bender` reads `HMD_LOCAL_ENV`
+
 ## 2026-11-16
 
 - fix: raise dependency floors for the security fixes (hmd-cli-app ~=1.2 -> ~=1.2.634); the build keeps existing pins (`--no-upgrade`), so a floor is what moves the lock

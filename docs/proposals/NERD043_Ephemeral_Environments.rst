@@ -6,7 +6,6 @@ NERD043 Ephemeral Environments
 .. req:: nsctl shall provision an ephemeral environment for a lease that asks for one, start it only within a host-wide running cap that never refuses or stops a person's own environments, and stop it warm when the lease ends
     :id: HMD_CLI_NEURONSPHERE_NERD043
     :status: draft
-    :author: operator
     :links: HMD_CLI_NEURONSPHERE_NERD035, HMD_GOBLINS_NERD004_SPEC006
 
     Goblin teams deploy a change and run its Robot suites against an
@@ -67,7 +66,6 @@ Acceptance
     :id: HMD_CLI_NEURONSPHERE_NERD043_SPEC001
     :status: draft
     :links: HMD_CLI_NEURONSPHERE_NERD043
-    :author: operator
 
     ``nsctl.toml`` gains:
 
@@ -77,10 +75,11 @@ Acceptance
        prefix = "eph-"   # names eph-1, eph-2, ...
        size   = 4        # ephemeral environments nsctl may register
 
-    The registry records each environment's class. Those nsctl registers
-    for ephemeral leases are ``ephemeral``. Every other environment is
-    ``long-running``, including ``local``, pool members and ``cc-N``.
-    ``env list`` and ``env status`` show the class.
+    An environment's class is in its name, so nothing else has to record
+    it. The ``[ephemeral]`` prefix followed by a number is ``ephemeral``.
+    Every other environment is ``long-running``, including ``local``, pool
+    members and ``cc-N``. ``env add`` refuses a name with the prefix, a
+    pool member may not have it, and ``env list`` shows the class.
 
     An ephemeral acquire is answered only with an ephemeral environment.
     A pool or named acquire is never answered with one. A person can
@@ -90,7 +89,6 @@ Acceptance
     :id: HMD_CLI_NEURONSPHERE_NERD043_SPEC002
     :status: draft
     :links: HMD_CLI_NEURONSPHERE_NERD043, HMD_CLI_NEURONSPHERE_NERD035_SPEC005
-    :author: operator
 
     ``nsctl env lease acquire --ephemeral [--template <t>] [--repo <path>]...``
     places the lease on:
@@ -107,15 +105,16 @@ Acceptance
 
     nsctl starts the environment itself, under the lease, inside the
     same placement that checks the host cap (SPEC003). The caller is
-    handed a running environment, and ``--json`` reports ``"ephemeral":
-    true``, its template and that it was started. ``created`` is no
+    handed a running environment, and ``--json`` reports ``"scope":
+    "ephemeral"``, its template and ``"started": true``. One that will not
+    start is not handed over: its lease is given back, which stops it, and
+    the acquire fails. ``created`` is no
     longer something a caller must act on.
 
 .. spec:: A host-wide running cap counts every environment and holds back only ephemeral starts
     :id: HMD_CLI_NEURONSPHERE_NERD043_SPEC003
     :status: draft
     :links: HMD_CLI_NEURONSPHERE_NERD043, HMD_CLI_NEURONSPHERE_NERD035_SPEC008
-    :author: operator
 
     ``[host] max_running`` caps how many of this ``HMD_HOME``'s
     environments may run at once. Every class counts. An environment is
@@ -138,7 +137,6 @@ Acceptance
     :id: HMD_CLI_NEURONSPHERE_NERD043_SPEC004
     :status: draft
     :links: HMD_CLI_NEURONSPHERE_NERD043, HMD_CLI_NEURONSPHERE_NERD035_SPEC006
-    :author: operator
 
     An ephemeral lease ends however it ends: release, its holder's death,
     or its TTL lapsing without a renewal. nsctl then stops the

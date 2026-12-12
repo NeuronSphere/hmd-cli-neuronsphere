@@ -6,7 +6,6 @@ NERD042 Environment Client Variables
 .. req:: nsctl shall print, for one named environment, every variable a client such as hmd bender needs to reach that environment, from the same code that sets them for a deploy
     :id: HMD_CLI_NEURONSPHERE_NERD042
     :status: draft
-    :author: operator
     :links: HMD_CLI_NEURONSPHERE_NERD035, HMD_GOBLINS_NERD004_SPEC003
 
     ``nsctl env lease acquire --shell`` exports ``HMD_LOCAL_ENV`` and
@@ -56,7 +55,6 @@ Acceptance
     :id: HMD_CLI_NEURONSPHERE_NERD042_SPEC001
     :status: draft
     :links: HMD_CLI_NEURONSPHERE_NERD042
-    :author: operator
 
     The environment-level part of ``Runner.dockerArgs``'s variable map in
     ``internal/runner/runner.go`` moves into one exported function of
@@ -72,29 +70,34 @@ Acceptance
     not the runner's container path. The environment is resolved as every
     verb resolves it: name, then ``HMD_LOCAL_ENV``, then the default.
 
-    ``--shell`` prints ``export`` lines with quoted values, and ``--json``
-    prints an object. A value nsctl cannot derive, because the
-    environment has not been started, is refused with the environment's
-    name and the command that starts it. It is never printed empty.
+    ``--shell`` prints ``export`` lines with quoted values, in name order.
+    ``--json`` prints ``{"environment", "vars", "bom_digest"}``. Service
+    addresses are as seen from the environment's Docker network, which is
+    where a client such as bender runs its container, and
+    ``HMD_LOCAL_DOCKER_NETWORK`` names that network.
+
+    Every value comes from the registry, so a stopped environment answers
+    too. An environment that is not registered is refused by name. A
+    value with nothing to say, such as a cluster under a substrate without
+    one, is left out, never printed empty.
 
 .. spec:: nsctl env vars reports a digest of the environment's BOM
     :id: HMD_CLI_NEURONSPHERE_NERD042_SPEC002
     :status: draft
     :links: HMD_CLI_NEURONSPHERE_NERD042
-    :author: operator
 
-    ``--json`` includes ``bom_digest``, the SHA-256 of the environment's
-    BOM in its canonical JSON form: instances sorted by name, each with
-    its repository class, version and source (a working tree's digest
-    where ``HMD_CLI_NEURONSPHERE_NERD034_SPEC002`` records one). The same
-    BOM gives the same digest on any host. A test result that records it
-    says what it ran against.
+    ``--json`` includes ``bom_digest``, the SHA-256 of what was last
+    applied to the environment. It is taken over the applied snapshot
+    (``applied-changeset.json``): each instance's name, its entry hash
+    (class, version, configuration and dependencies) and its working
+    tree's digest where one was recorded, in name order. The same applied
+    BOM gives the same digest on any host. It is absent before anything
+    is applied. A test result that records it says what it ran against.
 
 .. spec:: A lease's shell exports include the leased environment's variables
     :id: HMD_CLI_NEURONSPHERE_NERD042_SPEC003
     :status: draft
     :links: HMD_CLI_NEURONSPHERE_NERD042, HMD_CLI_NEURONSPHERE_NERD035
-    :author: operator
 
     ``nsctl env lease acquire --shell`` prints ``NSCTL_LEASE_TOKEN``
     followed by what ``nsctl env vars <leased env> --shell`` prints.

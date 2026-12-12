@@ -168,7 +168,10 @@ is a typo rather than a first run; use ` + "`nsctl env add`" + ` to add another.
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "Recorded substrate %s for %s\n", mode, slug)
 			}
-			return startWithControlPlane(cmd.Context(), opts, home, slug, startOptions{
+			// A person's start is never refused by the host cap; it is told
+			// when it takes the host over it (NERD043 SPEC003).
+			warnOverHostCap(cmd, opts, home, slug)
+			return startEnvironment(cmd.Context(), opts, home, slug, startOptions{
 				NoDeploy: noDeploy, Verbose: verbose, Force: force,
 				Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr(),
 			})
@@ -418,9 +421,9 @@ func newEnvListCommand(opts *Options) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd, envListDocument(reg, substrateOf(opts)))
+				return printJSON(cmd, envListDocument(reg, substrateOf(opts), classOf(opts)))
 			}
-			renderEnvList(cmd.OutOrStdout(), cmd.ErrOrStderr(), reg, substrateOf(opts))
+			renderEnvList(cmd.OutOrStdout(), cmd.ErrOrStderr(), reg, substrateOf(opts), classOf(opts))
 			return nil
 		},
 	}
@@ -439,10 +442,13 @@ type envListItem struct {
 	Substrate    string `json:"substrate"`
 	Bootstrapped bool   `json:"bootstrapped"`
 	Layout       string `json:"layout"`
+	// Class is "ephemeral" for an environment nsctl provisions for leases,
+	// "long-running" for every other (NERD043 SPEC001).
+	Class string `json:"class"`
 }
 
 // envListDocument is never nil, so an empty registry prints [] and not null.
-func envListDocument(reg *registry.Registry, substrate func(string) manifest.Substrate) []envListItem {
+func envListDocument(reg *registry.Registry, substrate func(string) manifest.Substrate, class func(string) string) []envListItem {
 	items := []envListItem{}
 	for _, name := range reg.Names() {
 		e := reg.Environments[name]
@@ -459,12 +465,13 @@ func envListDocument(reg *registry.Registry, substrate func(string) manifest.Sub
 			Substrate:    string(substrate(e.Slug)),
 			Bootstrapped: e.Bootstrapped(),
 			Layout:       layout,
+			Class:        class(name),
 		})
 	}
 	return items
 }
 
-func renderEnvList(out, errOut io.Writer, reg *registry.Registry, substrate func(string) manifest.Substrate) {
+func renderEnvList(out, errOut io.Writer, reg *registry.Registry, substrate func(string) manifest.Substrate, class func(string) string) {
 	names := reg.Names()
 	if len(names) == 0 {
 		// An empty result is worth a sentence, not a blank line.
@@ -477,7 +484,7 @@ func renderEnvList(out, errOut io.Writer, reg *registry.Registry, substrate func
 	}
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tACCOUNT\tSLOT\tCLUSTER\tSUBSTRATE\tBOOTSTRAPPED\tLAYOUT")
+	fmt.Fprintln(w, "NAME\tACCOUNT\tSLOT\tCLUSTER\tSUBSTRATE\tBOOTSTRAPPED\tLAYOUT\tCLASS")
 	for _, name := range names {
 		e := reg.Environments[name]
 		marker := name
@@ -488,8 +495,8 @@ func renderEnvList(out, errOut io.Writer, reg *registry.Registry, substrate func
 		if e.LegacyLayout {
 			layout = "legacy"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
-			marker, e.AccountID, e.PortSlot, e.K3sCluster, substrate(e.Slug), yesNo(e.Bootstrapped()), layout)
+		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n",
+			marker, e.AccountID, e.PortSlot, e.K3sCluster, substrate(e.Slug), yesNo(e.Bootstrapped()), layout, class(name))
 	}
 	w.Flush()
 }
@@ -672,6 +679,13 @@ expectation to violate. --no-pull suppresses it.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// An ephemeral environment's name says its class (NERD043
+			// SPEC001); a person's environment may not wear it.
+			if len(args) == 1 {
+				if err := refuseEphemeralName(opts, args[0]); err != nil {
+					return err
+				}
+			}
 			// Read before the registry is written, so a broken declaration or a
 			// missing lock costs nothing: an environment registered against a
 			// repository that cannot be read is a slot allocated for nothing.

@@ -145,7 +145,7 @@ func TestEnvListHasASubstrateColumn(t *testing.T) {
 	}
 	modes := map[string]manifest.Substrate{"local": manifest.SubstrateNone, "dev": manifest.SubstrateFull}
 	var out, errOut bytes.Buffer
-	renderEnvList(&out, &errOut, reg, func(slug string) manifest.Substrate { return modes[slug] })
+	renderEnvList(&out, &errOut, reg, func(slug string) manifest.Substrate { return modes[slug] }, func(string) string { return "long-running" })
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if !strings.Contains(lines[0], "SUBSTRATE") {

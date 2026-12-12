@@ -62,6 +62,10 @@ const stopTTL = 15 * time.Minute
 // read the same.
 const ScopeSession = "session"
 
+// ScopeEphemeral marks a run lease on an ephemeral environment (NERD043): one
+// nsctl provisioned for it, which is stopped, warm, however the lease ends.
+const ScopeEphemeral = "ephemeral"
+
 // lockTimeout bounds the wait for the leases lock. Holders only read and
 // write a few small files.
 const lockTimeout = 30 * time.Second
@@ -101,10 +105,24 @@ type Lease struct {
 	// Created says the pool registered this environment for this run, so the
 	// caller must start it before deploying into it. Reported, not stored.
 	Created bool `json:"created,omitempty"`
+	// Started says nsctl started the environment for this lease before
+	// handing it over, as an ephemeral acquire does (NERD043 SPEC002).
+	// Reported, not stored.
+	Started bool `json:"started,omitempty"`
 }
 
 // IsSession reports whether l is held for a session rather than a run.
 func (l *Lease) IsSession() bool { return l.Scope == ScopeSession }
+
+// IsEphemeral reports whether l is held on an ephemeral environment.
+func (l *Lease) IsEphemeral() bool { return l.Scope == ScopeEphemeral }
+
+// StopsOnEnd reports whether l's end stops its environment: a session's,
+// unless it keeps running (NERD035 SPEC006), and an ephemeral lease's always
+// (NERD043 SPEC004).
+func (l *Lease) StopsOnEnd() bool {
+	return (l.IsSession() && !l.KeepRunning) || l.IsEphemeral()
+}
 
 // Expires is when the lease lapses without a renewal.
 func (l *Lease) Expires() time.Time {
@@ -188,12 +206,12 @@ type Store struct {
 	Now   func() time.Time
 	Alive func(pid int) bool
 
-	// OnSessionEnd stops env when a session lease on it ends (NERD035
-	// SPEC006). It runs after the host lock is released, while a placeholder
-	// lease held by PID keeps the environment from being handed out. Nil
-	// means nothing here can stop an environment, and an ended session
-	// simply frees it.
-	OnSessionEnd func(env string) error
+	// OnStop stops env when a lease whose end stops its environment ends: a
+	// session's (NERD035 SPEC006) or an ephemeral one's (NERD043 SPEC004). It
+	// runs after the host lock is released, while a placeholder lease held by
+	// PID keeps the environment from being handed out. Nil means nothing here
+	// can stop an environment, and an ended lease simply frees it.
+	OnStop func(env string) error
 	// PID is this process: the holder of a stopping placeholder, so that a
 	// stop whose process died is itself reaped.
 	PID int
@@ -253,12 +271,13 @@ func (s *Store) locked(holder string, fn func() error) error {
 	return err
 }
 
-// endSession is what happens to a session lease l that just ended, under the
-// lock: with somewhere to send the stop, l is replaced by a placeholder held
-// by this process and the stop is queued; the placeholder is returned as the
-// environment's current holder. Otherwise the environment is simply free.
-func (s *Store) endSession(l *Lease) (*Lease, error) {
-	if !l.IsSession() || l.KeepRunning || s.OnSessionEnd == nil || s.stops == nil {
+// endLease is what happens to a lease l that just ended, under the lock: when
+// its end stops its environment and there is somewhere to send the stop, l is
+// replaced by a placeholder held by this process and the stop is queued; the
+// placeholder is returned as the environment's current holder. Otherwise the
+// environment is simply free.
+func (s *Store) endLease(l *Lease) (*Lease, error) {
+	if !l.StopsOnEnd() || s.OnStop == nil || s.stops == nil {
 		return nil, nil
 	}
 	token, err := newToken()
@@ -267,7 +286,7 @@ func (s *Store) endSession(l *Lease) (*Lease, error) {
 	}
 	now := s.Now()
 	stop := &Lease{
-		Env: l.Env, Holder: "nsctl, stopping " + l.Env + " after " + l.Holder + "'s session", Token: token,
+		Env: l.Env, Holder: "nsctl, stopping " + l.Env + " after " + l.Holder + "'s " + endedWhat(l), Token: token,
 		RunID: token[:12], PID: s.PID, Host: s.Host, Acquired: now, Heartbeat: now,
 		TTLSeconds: int(stopTTL / time.Second),
 	}
@@ -278,12 +297,21 @@ func (s *Store) endSession(l *Lease) (*Lease, error) {
 	return stop, nil
 }
 
-// runStops stops every environment endSession queued, then gives each back.
-// A failed stop is reported by OnSessionEnd itself and still frees the
-// environment: holding it would only stop the next session using it.
+// endedWhat names the kind of lease whose end a stop follows, for its holder
+// line.
+func endedWhat(l *Lease) string {
+	if l.IsEphemeral() {
+		return "ephemeral lease"
+	}
+	return "session"
+}
+
+// runStops stops every environment endLease queued, then gives each back.
+// A failed stop is reported by OnStop itself and still frees the
+// environment: holding it would only stop the next lease using it.
 func (s *Store) runStops() {
 	for _, stop := range s.stops.drain() {
-		_ = s.OnSessionEnd(stop.Env)
+		_ = s.OnStop(stop.Env)
 		_ = s.locked("stopped "+stop.Env, func() error {
 			data, err := os.ReadFile(s.leasePath(stop.Env))
 			if err != nil {
@@ -326,17 +354,17 @@ func (s *Store) current(env string) (*Lease, error) {
 	}
 	if !s.live(&l) {
 		_ = os.Remove(s.leasePath(env))
-		if l.IsSession() {
+		if l.IsSession() || l.IsEphemeral() {
 			touch(s.releasedPath(env), s.Now())
 		}
-		return s.endSession(&l)
+		return s.endLease(&l)
 	}
 	return &l, nil
 }
 
 func (s *Store) write(l *Lease) error {
 	stored := *l
-	stored.Stole, stored.Created, stored.Nested = nil, false, false
+	stored.Stole, stored.Created, stored.Nested, stored.Started = nil, false, false, false
 	data, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
 		return err
@@ -359,7 +387,7 @@ func (s *Store) grant(env string, r Request) (*Lease, error) {
 	}
 	now := s.Now()
 	scope := r.Scope
-	if scope != ScopeSession {
+	if scope != ScopeSession && scope != ScopeEphemeral {
 		scope = ""
 	}
 	l := &Lease{
@@ -417,7 +445,7 @@ func (s *Store) Release(env, token string) error {
 }
 
 // ReleaseSession gives back any lease the token holds, session or run. A
-// session's end stops its environment (see OnSessionEnd) unless keepRunning
+// session's end stops its environment (see OnStop) unless keepRunning
 // or the lease was taken with KeepRunning.
 func (s *Store) ReleaseSession(env, token string, keepRunning bool) error {
 	return s.release(env, token, true, keepRunning)
@@ -439,8 +467,11 @@ func (s *Store) release(env, token string, session, keepRunning bool) error {
 			return err
 		}
 		touch(s.releasedPath(env), s.Now())
-		if cur.IsSession() && !keepRunning {
-			_, err := s.endSession(cur)
+		if cur.IsSession() && keepRunning {
+			return nil
+		}
+		if cur.StopsOnEnd() {
+			_, err := s.endLease(cur)
 			return err
 		}
 		return nil

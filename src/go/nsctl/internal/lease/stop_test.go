@@ -25,7 +25,7 @@ func (st *stops) list() []string {
 	return append([]string(nil), st.envs...)
 }
 
-// stoppingStore is testStore with a recording OnSessionEnd. The callback lists
+// stoppingStore is testStore with a recording OnStop. The callback lists
 // leases, which only works if the host lock is not held while it runs.
 func stoppingStore(t *testing.T) (*Store, *time.Time, map[int]bool, *stops) {
 	t.Helper()
@@ -33,7 +33,7 @@ func stoppingStore(t *testing.T) (*Store, *time.Time, map[int]bool, *stops) {
 	st := &stops{}
 	s.PID = 900
 	alive[900] = true
-	s.OnSessionEnd = func(env string) error {
+	s.OnStop = func(env string) error {
 		leases, _, err := s.List()
 		if err != nil {
 			t.Errorf("listing inside the stop: %v", err)

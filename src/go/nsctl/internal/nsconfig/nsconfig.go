@@ -72,6 +72,11 @@ type Config struct {
 	// Pool is the [pool] table: the local environments run leases are handed
 	// out from. Optional; see EnvPool for the defaults.
 	Pool *Pool `toml:"pool,omitempty"`
+	// Ephemeral is the [ephemeral] table (NERD043). Optional; see
+	// EphemeralEnvs for the defaults.
+	Ephemeral *Ephemeral `toml:"ephemeral,omitempty"`
+	// Host is the [host] table (NERD043). Optional; see HostLimits.
+	Host *Host `toml:"host,omitempty"`
 }
 
 // Plugin is one declared CLI plugin.
@@ -456,6 +461,24 @@ func Parse(data []byte) (*Config, error) {
 	if cfg.Pool != nil {
 		if err := cfg.Pool.validate(); err != nil {
 			return nil, err
+		}
+	}
+	if cfg.Ephemeral != nil {
+		if err := cfg.Ephemeral.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Host != nil {
+		if err := cfg.Host.validate(); err != nil {
+			return nil, err
+		}
+	}
+	// A pool member wearing the ephemeral prefix would be handed to a pool
+	// lease and stopped by an ephemeral one's end: it would be both classes.
+	eph := cfg.EphemeralEnvs()
+	for _, m := range cfg.EnvPool().Members {
+		if eph.IsEphemeral(m) {
+			return nil, fmt.Errorf("[pool] member %q has the [ephemeral] prefix %q; name it otherwise", m, eph.Prefix)
 		}
 	}
 	return &cfg, nil

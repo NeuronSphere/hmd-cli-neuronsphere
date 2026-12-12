@@ -25,8 +25,9 @@ token, is the JSON on stdout. State the environment and template you were given.
 Shell state does not persist between commands here, so exports from `--shell`
 are lost. Read the environment and token from `whoami` and pass them on every
 command that targets the environment: `HMD_LOCAL_ENV=<env>
-NSCTL_LEASE_TOKEN=<token> nsctl env apply`, and the same for `hmd deploy
---local` and `hmd bender`. A refusal naming another holder means the command
+NSCTL_LEASE_TOKEN=<token> nsctl env apply`. `hmd bender` does not read
+`HMD_LOCAL_ENV`; give it the environment's own variables in the same command:
+`eval "$(nsctl env vars <env> --shell)" && hmd bender`. A refusal naming another holder means the command
 went to someone else's environment: stop and fix the target, never pass
 `--ignore-lease` or `--steal` without the user asking.
 
@@ -43,5 +44,6 @@ decision, made when they choose to reclaim space.
 # nsctl-command: env lease acquire
 # nsctl-command: env lease release
 # nsctl-command: env lease heartbeat
+# nsctl-command: env vars
 # nsctl-command: env apply
 # nsctl-command: template list

@@ -39,9 +39,10 @@ type idleEnv struct {
 	Trees []string `json:"trees,omitempty"`
 }
 
-// idlePool lists the pool-created environments that hold no lease and have
-// been released at least once (NERD035 SPEC007), most recently released
-// first. Configured members are the user's own and never appear.
+// idlePool lists the pool-created and ephemeral environments that hold no
+// lease and have been released at least once (NERD035 SPEC007, NERD043
+// SPEC004), most recently released first. Configured members are the user's
+// own and never appear.
 func idlePool(opts *Options, home string, store *lease.Store) ([]idleEnv, error) {
 	names, err := registeredNames(home, opts)()
 	if err != nil {
@@ -55,6 +56,9 @@ func idlePool(opts *Options, home string, store *lease.Store) ([]idleEnv, error)
 	for _, m := range cfg.EnvPool().Members {
 		members[m] = true
 	}
+	// Stopped ephemeral environments are candidates too (NERD043 SPEC004):
+	// nothing purges them unless a person runs this.
+	ephemeral := cfg.EphemeralEnvs()
 	leases, _, err := store.List()
 	if err != nil {
 		return nil, err
@@ -66,7 +70,7 @@ func idlePool(opts *Options, home string, store *lease.Store) ([]idleEnv, error)
 
 	var out []idleEnv
 	for _, slug := range names {
-		if !poolCreated.MatchString(slug) || members[slug] || held[slug] {
+		if !(poolCreated.MatchString(slug) || ephemeral.IsEphemeral(slug)) || members[slug] || held[slug] {
 			continue
 		}
 		released := store.ReleasedAt(slug)
