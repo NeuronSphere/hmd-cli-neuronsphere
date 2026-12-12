@@ -5,7 +5,7 @@ NERD044 Cluster Access From The Command Line
 
 .. req:: One command opens a working kubectl session on a cluster, local or cloud, and always says which of the two it is acting on.
     :id: HMD_CLI_NEURONSPHERE_NERD044
-    :status: proposed
+    :status: approved
 
     A person who needs ``kubectl`` on a cluster runs one ``nsctl`` command. For a
     local environment it opens a session on that environment's cluster. For a
